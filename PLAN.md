@@ -252,13 +252,13 @@ Work one small task at a time. Keep this checklist updated after each completed 
 
 ### M2 — Worship tracker persistence
 
-- [ ] Add repository and ViewModel for activities.
-- [ ] Implement create/edit/archive/delete custom activities.
-- [ ] Implement the five-prayer tracker as a built-in activity group.
+- [x] Add repository and ViewModel for activities.
+- [x] Implement create/edit/archive/delete custom activities.
+- [x] Implement the five-prayer tracker as a built-in activity group.
 - [ ] Implement the five tracking types and input validation.
-- [ ] Persist dated logs in Room.
+- [x] Persist dated logs in Room.
 - [ ] Implement log edit/delete and activity history.
-- [ ] Add DAO/repository/ViewModel tests for core rules.
+- [x] Add DAO/repository/ViewModel tests for core rules.
 
 **Acceptance:** Data remains after app restart; every tracking type can be recorded and edited; missing logs are displayed as unrecorded, not automatically missed.
 

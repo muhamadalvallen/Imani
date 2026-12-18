@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import id.imani.app.data.local.ImaniDatabase
 import id.imani.app.data.local.imaniSettingsDataStore
+import id.imani.app.data.repository.WorshipRepository
 
 /**
  * Simple manual dependency container for the app.
@@ -19,5 +20,12 @@ class AppContainer(context: Context) {
 
     val settingsDataStore: DataStore<Preferences> by lazy {
         appContext.imaniSettingsDataStore
+    }
+
+    val worshipRepository: WorshipRepository by lazy {
+        WorshipRepository(
+            activityDao = database.activityDao(),
+            activityLogDao = database.activityLogDao()
+        )
     }
 }

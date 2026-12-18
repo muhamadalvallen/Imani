@@ -1,5 +1,6 @@
 package id.imani.app.ui.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -7,25 +8,33 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,29 +42,28 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import id.imani.app.data.local.entity.ActivityEntity
+import id.imani.app.data.repository.WorshipRepository
 import id.imani.app.ui.components.ScreenHeader
 import id.imani.app.ui.components.SectionHeading
 import id.imani.app.ui.components.SoftCard
 
-private data class PrayerPreview(val name: String, val recorded: Boolean)
-private data class ActivityPreview(val name: String, val progress: String, val detail: String)
-
 @Composable
-fun WorshipScreen(contentPadding: PaddingValues) {
-    var showAddInfo by remember { mutableStateOf(false) }
-    val prayers = listOf(
-        PrayerPreview("Subuh", true),
-        PrayerPreview("Zuhur", true),
-        PrayerPreview("Asar", false),
-        PrayerPreview("Magrib", false),
-        PrayerPreview("Isya", false)
-    )
-    val activities = listOf(
-        ActivityPreview("Membaca Al-Qur'an", "3 / 5", "halaman · contoh data"),
-        ActivityPreview("Dzikir pagi", "Selesai", "checklist · contoh data"),
-        ActivityPreview("Belajar agama", "15", "menit · contoh data")
-    )
+fun WorshipScreen(
+    contentPadding: PaddingValues,
+    viewModel: WorshipViewModel = viewModel(factory = WorshipViewModel.Factory)
+) {
+    val uiState by viewModel.uiState.collectAsState()
+    var showFormDialog by remember { mutableStateOf(false) }
+    var editingActivity by remember { mutableStateOf<ActivityEntity?>(null) }
+    var archivingActivity by remember { mutableStateOf<ActivityEntity?>(null) }
+
+    LaunchedEffect(Unit) {
+        viewModel.refreshDate()
+    }
 
     Column(
         modifier = Modifier
@@ -65,68 +73,99 @@ fun WorshipScreen(contentPadding: PaddingValues) {
             .padding(horizontal = 20.dp, vertical = 18.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
-        ScreenHeader("Worship", "Catat aktivitas sesuai kebiasaanmu.")
+        ScreenHeader("Worship", "Catat aktivitas sesuai kebiasaanmu · ${uiState.todayDate}")
 
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             SectionHeading("Salat lima waktu")
             SoftCard {
-                Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-                    prayers.forEachIndexed { index, prayer ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(52.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = if (prayer.recorded) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
-                                contentDescription = null,
-                                tint = if (prayer.recorded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                prayer.name,
-                                modifier = Modifier.weight(1f).padding(start = 12.dp),
-                                fontWeight = FontWeight.Medium
-                            )
-                            Text(
-                                if (prayer.recorded) "Tercatat" else "Belum dicatat",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                        if (index != prayers.lastIndex) {
-                            androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+                if (uiState.isLoading && uiState.prayers.isEmpty()) {
+                    Text(
+                        text = "Memuat daftar salat...",
+                        modifier = Modifier.padding(16.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                        uiState.prayers.forEachIndexed { index, prayer ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(52.dp)
+                                    .clickable { viewModel.toggleChecklist(prayer) },
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = if (prayer.isRecorded) {
+                                        Icons.Default.CheckCircle
+                                    } else {
+                                        Icons.Default.RadioButtonUnchecked
+                                    },
+                                    contentDescription = prayer.statusText,
+                                    tint = if (prayer.isRecorded) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                                Text(
+                                    text = prayer.activity.name,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(start = 12.dp),
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = prayer.statusText,
+                                    color = if (prayer.isRecorded) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                            if (index != uiState.prayers.lastIndex) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+                            }
                         }
                     }
                 }
             }
-            Text(
-                "Status di atas hanya contoh tampilan, bukan catatan ibadah sebenarnya.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             SectionHeading("My Activities")
-            activities.forEach { activity ->
+            if (!uiState.isLoading && uiState.customActivities.isEmpty()) {
                 SoftCard {
-                    Row(
+                    Text(
+                        text = "Belum ada aktivitas custom. Tambahkan aktivitas sesuai kebiasaanmu.",
                         modifier = Modifier.padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(activity.name, fontWeight = FontWeight.SemiBold)
-                            Text(activity.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                uiState.customActivities.forEach { item ->
+                    CustomActivityCard(
+                        item = item,
+                        onToggleChecklist = { viewModel.toggleChecklist(item) },
+                        onIncrement = { viewModel.incrementCounter(item) },
+                        onDecrement = { viewModel.decrementCounter(item) },
+                        onEdit = {
+                            editingActivity = item.activity
+                            showFormDialog = true
                         }
-                        Text(activity.progress, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
-                    }
+                    )
                 }
             }
         }
 
         OutlinedButton(
-            onClick = { showAddInfo = true },
+            onClick = {
+                editingActivity = null
+                showFormDialog = true
+            },
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(14.dp)
         ) {
@@ -136,16 +175,315 @@ fun WorshipScreen(contentPadding: PaddingValues) {
         Spacer(Modifier.height(4.dp))
     }
 
-    if (showAddInfo) {
+    if (showFormDialog) {
+        ActivityFormDialog(
+            initialActivity = editingActivity,
+            onDismiss = {
+                showFormDialog = false
+                editingActivity = null
+            },
+            onSave = { name, trackingType, unit, targetValue ->
+                val current = editingActivity
+                if (current == null) {
+                    viewModel.createCustomActivity(name, trackingType, unit, targetValue)
+                } else {
+                    viewModel.updateCustomActivity(current.id, name, trackingType, unit, targetValue)
+                }
+                showFormDialog = false
+                editingActivity = null
+            },
+            onRequestArchive = { activity ->
+                showFormDialog = false
+                editingActivity = null
+                archivingActivity = activity
+            }
+        )
+    }
+
+    archivingActivity?.let { activity ->
         AlertDialog(
-            onDismissRequest = { showAddInfo = false },
-            title = { Text("Custom activity") },
+            onDismissRequest = { archivingActivity = null },
+            title = { Text("Arsipkan aktivitas?") },
             text = {
-                Text("Form tambah, edit, dan hapus aktivitas akan dihubungkan ke Room pada tahap implementasi database. Untuk sekarang, layar ini masih memakai data contoh.")
+                Text("\"${activity.name}\" akan disembunyikan dari daftar harian. Catatan yang sudah tersimpan tetap aman.")
             },
             confirmButton = {
-                TextButton(onClick = { showAddInfo = false }) { Text("Mengerti") }
+                TextButton(
+                    onClick = {
+                        viewModel.archiveActivity(activity.id)
+                        archivingActivity = null
+                    }
+                ) {
+                    Text("Arsipkan", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { archivingActivity = null }) {
+                    Text("Batal")
+                }
             }
         )
     }
 }
+
+@Composable
+private fun CustomActivityCard(
+    item: WorshipItemUi,
+    onToggleChecklist: () -> Unit,
+    onIncrement: () -> Unit,
+    onDecrement: () -> Unit,
+    onEdit: () -> Unit
+) {
+    val activity = item.activity
+    val isCounter = activity.trackingType == WorshipRepository.TYPE_COUNTER
+
+    SoftCard {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(if (!isCounter) Modifier.clickable(onClick = onToggleChecklist) else Modifier)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (!isCounter) {
+                Icon(
+                    imageVector = if (item.isRecorded) {
+                        Icons.Default.CheckCircle
+                    } else {
+                        Icons.Default.RadioButtonUnchecked
+                    },
+                    contentDescription = item.statusText,
+                    tint = if (item.isRecorded) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.padding(end = 12.dp)
+                )
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(activity.name, fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = buildActivitySubtitle(item),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (item.isRecorded) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                )
+            }
+
+            if (isCounter) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onDecrement,
+                        enabled = item.currentValue > 0.0,
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.Remove,
+                            contentDescription = "Kurangi ${activity.name}"
+                        )
+                    }
+                    Text(
+                        text = formatCounterProgress(item),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 6.dp)
+                    )
+                    IconButton(
+                        onClick = onIncrement,
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.Add,
+                            contentDescription = "Tambah ${activity.name}"
+                        )
+                    }
+                }
+            }
+
+            IconButton(
+                onClick = onEdit,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(
+                    Icons.Default.Edit,
+                    contentDescription = "Edit ${activity.name}",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActivityFormDialog(
+    initialActivity: ActivityEntity?,
+    onDismiss: () -> Unit,
+    onSave: (name: String, trackingType: String, unit: String?, targetValue: Double?) -> Unit,
+    onRequestArchive: (ActivityEntity) -> Unit
+) {
+    var name by remember(initialActivity) { mutableStateOf(initialActivity?.name.orEmpty()) }
+    var trackingType by remember(initialActivity) {
+        mutableStateOf(initialActivity?.trackingType ?: WorshipRepository.TYPE_CHECKLIST)
+    }
+    var targetText by remember(initialActivity) {
+        mutableStateOf(initialActivity?.targetValue?.let(::formatNumber).orEmpty())
+    }
+    var unit by remember(initialActivity) { mutableStateOf(initialActivity?.unit.orEmpty()) }
+    var errorText by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(if (initialActivity == null) "Tambah aktivitas" else "Edit aktivitas")
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = {
+                        name = it
+                        errorText = null
+                    },
+                    label = { Text("Nama aktivitas") },
+                    singleLine = true,
+                    isError = errorText != null,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Tipe pencatatan",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = trackingType == WorshipRepository.TYPE_CHECKLIST,
+                            onClick = { trackingType = WorshipRepository.TYPE_CHECKLIST },
+                            label = { Text("Checklist") }
+                        )
+                        FilterChip(
+                            selected = trackingType == WorshipRepository.TYPE_COUNTER,
+                            onClick = { trackingType = WorshipRepository.TYPE_COUNTER },
+                            label = { Text("Counter") }
+                        )
+                    }
+                }
+
+                if (trackingType == WorshipRepository.TYPE_COUNTER) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = targetText,
+                            onValueChange = {
+                                targetText = it
+                                errorText = null
+                            },
+                            label = { Text("Target (opsional)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = unit,
+                            onValueChange = { unit = it },
+                            label = { Text("Satuan (opsional)") },
+                            placeholder = { Text("halaman") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                if (errorText != null) {
+                    Text(
+                        text = errorText!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+
+                if (initialActivity != null) {
+                    TextButton(
+                        onClick = { onRequestArchive(initialActivity) },
+                        contentPadding = PaddingValues(0.dp)
+                    ) {
+                        Text(
+                            text = "Arsipkan aktivitas",
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val trimmedName = name.trim()
+                    if (trimmedName.isEmpty()) {
+                        errorText = "Nama aktivitas wajib diisi."
+                        return@Button
+                    }
+                    val parsedTarget = if (trackingType == WorshipRepository.TYPE_COUNTER && targetText.isNotBlank()) {
+                        val value = targetText.trim().replace(',', '.').toDoubleOrNull()
+                        if (value == null || value <= 0.0) {
+                            errorText = "Target harus berupa angka lebih dari 0."
+                            return@Button
+                        }
+                        value
+                    } else {
+                        null
+                    }
+                    onSave(
+                        trimmedName,
+                        trackingType,
+                        unit.trim().takeIf { it.isNotEmpty() },
+                        parsedTarget
+                    )
+                }
+            ) {
+                Text("Simpan")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Batal")
+            }
+        }
+    )
+}
+
+private fun buildActivitySubtitle(item: WorshipItemUi): String {
+    val activity = item.activity
+    val parts = mutableListOf(item.statusText)
+    if (activity.trackingType == WorshipRepository.TYPE_COUNTER) {
+        val unitLabel = activity.unit?.takeIf { it.isNotBlank() }
+        if (unitLabel != null) {
+            parts.add(unitLabel)
+        }
+    } else {
+        parts.add("checklist")
+    }
+    return parts.joinToString(" · ")
+}
+
+private fun formatCounterProgress(item: WorshipItemUi): String {
+    val current = formatNumber(item.currentValue)
+    val target = item.activity.targetValue
+    return if (target != null && target > 0.0) {
+        "$current / ${formatNumber(target)}"
+    } else {
+        current
+    }
+}
+
+private fun formatNumber(value: Double): String =
+    if (value % 1.0 == 0.0) value.toInt().toString() else value.toString()

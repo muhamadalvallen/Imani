@@ -1,0 +1,121 @@
+package id.imani.app.data.repository
+
+import id.imani.app.data.local.dao.ActivityDao
+import id.imani.app.data.local.dao.ActivityLogDao
+import id.imani.app.data.local.entity.ActivityEntity
+import id.imani.app.data.local.entity.ActivityLogEntity
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class WorshipRepositoryTest {
+
+    private class FakeActivityDao : ActivityDao {
+        private val items = MutableStateFlow<Map<String, ActivityEntity>>(emptyMap())
+
+        override fun observeActiveActivities(): Flow<List<ActivityEntity>> =
+            items.map { map ->
+                map.values.filter { !it.isArchived }.sortedByDescending { it.createdAt }
+            }
+
+        override suspend fun getById(activityId: String): ActivityEntity? =
+            items.value[activityId]
+
+        override suspend fun upsert(activity: ActivityEntity) {
+            items.value = items.value + (activity.id to activity)
+        }
+
+        override suspend fun archive(activityId: String, updatedAt: Long) {
+            val existing = items.value[activityId] ?: return
+            items.value = items.value + (activityId to existing.copy(isArchived = true, updatedAt = updatedAt))
+        }
+    }
+
+    private class FakeActivityLogDao : ActivityLogDao {
+        private val logs = MutableStateFlow<Map<String, ActivityLogEntity>>(emptyMap())
+
+        override fun observeLogs(activityId: String): Flow<List<ActivityLogEntity>> =
+            logs.map { map ->
+                map.values.filter { it.activityId == activityId && !it.isDeleted }
+                    .sortedByDescending { it.logDate }
+            }
+
+        override fun observeLogsForDate(date: String): Flow<List<ActivityLogEntity>> =
+            logs.map { map ->
+                map.values.filter { it.logDate == date && !it.isDeleted }
+                    .sortedByDescending { it.updatedAt }
+            }
+
+        override suspend fun upsert(log: ActivityLogEntity) {
+            logs.value = logs.value + (log.id to log)
+        }
+
+        override suspend fun markDeleted(logId: String, updatedAt: Long) {
+            val existing = logs.value[logId] ?: return
+            logs.value = logs.value + (logId to existing.copy(isDeleted = true, updatedAt = updatedAt))
+        }
+    }
+
+    @Test
+    fun createUpdateAndArchiveCustomActivity() = runBlocking {
+        val activityDao = FakeActivityDao()
+        val repository = WorshipRepository(activityDao, FakeActivityLogDao())
+
+        val created = repository.createCustomActivity(
+            name = "  Tilawah  ",
+            trackingType = WorshipRepository.TYPE_COUNTER,
+            unit = "halaman",
+            targetValue = 5.0,
+            nowMillis = 100L
+        )
+        assertEquals("Tilawah", created.name)
+        assertEquals(1, repository.observeActiveActivities().first().size)
+
+        repository.updateCustomActivity(
+            activityId = created.id,
+            name = "Tilawah Harian",
+            trackingType = WorshipRepository.TYPE_COUNTER,
+            unit = "lembar",
+            targetValue = 10.0,
+            nowMillis = 200L
+        )
+        val updated = activityDao.getById(created.id)
+        assertNotNull(updated)
+        assertEquals("Tilawah Harian", updated?.name)
+        assertEquals("lembar", updated?.unit)
+        assertEquals(10.0, updated?.targetValue ?: 0.0, 0.0)
+
+        repository.archiveActivity(created.id, nowMillis = 300L)
+        assertTrue(repository.observeActiveActivities().first().isEmpty())
+        assertTrue(activityDao.getById(created.id)?.isArchived == true)
+    }
+
+    @Test
+    fun toggleChecklistAndCounterUseDailyIdWithoutDuplicates() = runBlocking {
+        val logDao = FakeActivityLogDao()
+        val repository = WorshipRepository(FakeActivityDao(), logDao)
+        val date = "2026-12-18"
+
+        repository.toggleChecklistLog("prayer_subuh", date, isCurrentlyRecorded = false, nowMillis = 100L)
+        var logs = repository.observeLogsForDate(date).first()
+        assertEquals(1, logs.size)
+        assertEquals(ActivityLogEntity.dailyId("prayer_subuh", date), logs.first().id)
+
+        repository.toggleChecklistLog("prayer_subuh", date, isCurrentlyRecorded = true, nowMillis = 200L)
+        assertTrue(repository.observeLogsForDate(date).first().isEmpty())
+
+        repository.setCounterLog("custom_1", date, newValue = 3.0, nowMillis = 300L)
+        logs = repository.observeLogsForDate(date).first()
+        assertEquals(1, logs.size)
+        assertEquals(3.0, logs.first().value ?: 0.0, 0.0)
+
+        repository.setCounterLog("custom_1", date, newValue = 0.0, nowMillis = 400L)
+        assertTrue(repository.observeLogsForDate(date).first().isEmpty())
+    }
+}
