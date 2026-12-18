@@ -30,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import id.imani.app.ui.components.Eyebrow
 import id.imani.app.ui.components.ScreenHeader
 import id.imani.app.ui.components.SectionHeading
@@ -86,7 +87,7 @@ fun HomeScreen(contentPadding: PaddingValues) {
                         style = MaterialTheme.typography.labelSmall,
                         color = MutedGold,
                         fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.1f
+                        letterSpacing = 1.1.sp
                     )
                 }
                 Text(
