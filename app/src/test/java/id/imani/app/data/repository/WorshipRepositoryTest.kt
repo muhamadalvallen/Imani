@@ -118,4 +118,22 @@ class WorshipRepositoryTest {
         repository.setCounterLog("custom_1", date, newValue = 0.0, nowMillis = 400L)
         assertTrue(repository.observeLogsForDate(date).first().isEmpty())
     }
+
+    @Test
+    fun logsAreIsolatedPerDateAndObservedInHistory() = runBlocking {
+        val logDao = FakeActivityLogDao()
+        val repository = WorshipRepository(FakeActivityDao(), logDao)
+
+        repository.toggleChecklistLog("prayer_subuh", "2026-12-19", isCurrentlyRecorded = false, nowMillis = 100L)
+        repository.toggleChecklistLog("prayer_subuh", "2026-12-21", isCurrentlyRecorded = false, nowMillis = 200L)
+        repository.toggleChecklistLog("prayer_subuh", "2026-12-20", isCurrentlyRecorded = false, nowMillis = 300L)
+        repository.toggleChecklistLog("prayer_subuh", "2026-12-20", isCurrentlyRecorded = true, nowMillis = 400L)
+
+        assertEquals(1, repository.observeLogsForDate("2026-12-19").first().size)
+        assertTrue(repository.observeLogsForDate("2026-12-20").first().isEmpty())
+        assertEquals(1, repository.observeLogsForDate("2026-12-21").first().size)
+
+        val history = repository.observeActivityHistory("prayer_subuh").first()
+        assertEquals(listOf("2026-12-21", "2026-12-19"), history.map { it.logDate })
+    }
 }

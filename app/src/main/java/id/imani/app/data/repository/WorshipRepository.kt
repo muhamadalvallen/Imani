@@ -17,6 +17,9 @@ class WorshipRepository(
     fun observeLogsForDate(date: String): Flow<List<ActivityLogEntity>> =
         activityLogDao.observeLogsForDate(date)
 
+    fun observeActivityHistory(activityId: String): Flow<List<ActivityLogEntity>> =
+        activityLogDao.observeLogs(activityId)
+
     suspend fun createCustomActivity(
         name: String,
         trackingType: String,

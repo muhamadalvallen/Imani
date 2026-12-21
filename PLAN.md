@@ -257,7 +257,7 @@ Work one small task at a time. Keep this checklist updated after each completed 
 - [x] Implement the five-prayer tracker as a built-in activity group.
 - [ ] Implement the five tracking types and input validation.
 - [x] Persist dated logs in Room.
-- [ ] Implement log edit/delete and activity history.
+- [x] Implement log edit/delete and activity history.
 - [x] Add DAO/repository/ViewModel tests for core rules.
 
 **Acceptance:** Data remains after app restart; every tracking type can be recorded and edited; missing logs are displayed as unrecorded, not automatically missed.

@@ -9,8 +9,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -18,7 +21,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.AlertDialog
@@ -50,6 +56,9 @@ import id.imani.app.data.repository.WorshipRepository
 import id.imani.app.ui.components.ScreenHeader
 import id.imani.app.ui.components.SectionHeading
 import id.imani.app.ui.components.SoftCard
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 @Composable
 fun WorshipScreen(
@@ -57,6 +66,7 @@ fun WorshipScreen(
     viewModel: WorshipViewModel = viewModel(factory = WorshipViewModel.Factory)
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val historyState by viewModel.historyUiState.collectAsState()
     var showFormDialog by remember { mutableStateOf(false) }
     var editingActivity by remember { mutableStateOf<ActivityEntity?>(null) }
     var archivingActivity by remember { mutableStateOf<ActivityEntity?>(null) }
@@ -73,7 +83,16 @@ fun WorshipScreen(
             .padding(horizontal = 20.dp, vertical = 18.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
-        ScreenHeader("Worship", "Catat aktivitas sesuai kebiasaanmu · ${uiState.todayDate}")
+        ScreenHeader("Worship", "Catat aktivitas sesuai kebiasaanmu")
+
+        DateSelectorCard(
+            selectedDate = uiState.selectedDate,
+            isToday = uiState.isToday,
+            canGoNext = uiState.canGoNext,
+            onPreviousDay = { viewModel.selectPreviousDay() },
+            onNextDay = { viewModel.selectNextDay() },
+            onSelectToday = { viewModel.selectToday() }
+        )
 
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             SectionHeading("Salat lima waktu")
@@ -124,6 +143,16 @@ fun WorshipScreen(
                                     },
                                     style = MaterialTheme.typography.bodySmall
                                 )
+                                IconButton(
+                                    onClick = { viewModel.openHistory(prayer.activity) },
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.History,
+                                        contentDescription = "Riwayat ${prayer.activity.name}",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                             if (index != uiState.prayers.lastIndex) {
                                 HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
@@ -152,6 +181,7 @@ fun WorshipScreen(
                         onToggleChecklist = { viewModel.toggleChecklist(item) },
                         onIncrement = { viewModel.incrementCounter(item) },
                         onDecrement = { viewModel.decrementCounter(item) },
+                        onHistory = { viewModel.openHistory(item.activity) },
                         onEdit = {
                             editingActivity = item.activity
                             showFormDialog = true
@@ -224,6 +254,155 @@ fun WorshipScreen(
             }
         )
     }
+
+    historyState?.let { history ->
+        ActivityHistoryDialog(
+            history = history,
+            onDismiss = { viewModel.closeHistory() }
+        )
+    }
+}
+
+@Composable
+private fun DateSelectorCard(
+    selectedDate: LocalDate,
+    isToday: Boolean,
+    canGoNext: Boolean,
+    onPreviousDay: () -> Unit,
+    onNextDay: () -> Unit,
+    onSelectToday: () -> Unit
+) {
+    SoftCard {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                IconButton(onClick = onPreviousDay) {
+                    Icon(
+                        imageVector = Icons.Default.ChevronLeft,
+                        contentDescription = "Hari sebelumnya"
+                    )
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = if (isToday) "Hari ini" else formatRelativeLabel(selectedDate),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = formatIndonesianFullDate(selectedDate),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                IconButton(
+                    onClick = onNextDay,
+                    enabled = canGoNext
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ChevronRight,
+                        contentDescription = "Hari berikutnya"
+                    )
+                }
+            }
+
+            if (!isToday) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    TextButton(
+                        onClick = onSelectToday,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                    ) {
+                        Text("Hari ini")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActivityHistoryDialog(
+    history: ActivityHistoryUiState,
+    onDismiss: () -> Unit
+) {
+    val isCounter = history.activity.trackingType == WorshipRepository.TYPE_COUNTER
+    val unitLabel = history.activity.unit?.takeIf { it.isNotBlank() }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Riwayat · ${history.activity.name}")
+                Text(
+                    text = "${history.entries.size} hari terakhir",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        text = {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 340.dp)
+            ) {
+                items(history.entries, key = { it.date.toString() }) { entry ->
+                    val statusLabel = when {
+                        !entry.isRecorded -> "Belum dicatat"
+                        isCounter -> {
+                            val valueText = formatNumber(entry.log?.value ?: 0.0)
+                            if (unitLabel != null) "Tercatat · $valueText $unitLabel" else "Tercatat · $valueText"
+                        }
+                        else -> "Tercatat"
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = formatHistoryDate(entry.date),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            text = statusLabel,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = if (entry.isRecorded) FontWeight.Medium else FontWeight.Normal,
+                            color = if (entry.isRecorded) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Tutup")
+            }
+        }
+    )
 }
 
 @Composable
@@ -232,6 +411,7 @@ private fun CustomActivityCard(
     onToggleChecklist: () -> Unit,
     onIncrement: () -> Unit,
     onDecrement: () -> Unit,
+    onHistory: () -> Unit,
     onEdit: () -> Unit
 ) {
     val activity = item.activity
@@ -307,6 +487,17 @@ private fun CustomActivityCard(
                         )
                     }
                 }
+            }
+
+            IconButton(
+                onClick = onHistory,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(
+                    Icons.Default.History,
+                    contentDescription = "Riwayat ${activity.name}",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
 
             IconButton(
@@ -487,3 +678,26 @@ private fun formatCounterProgress(item: WorshipItemUi): String {
 
 private fun formatNumber(value: Double): String =
     if (value % 1.0 == 0.0) value.toInt().toString() else value.toString()
+
+private val indonesianLocale: Locale = Locale.forLanguageTag("id-ID")
+private val fullDateFormatter: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy", indonesianLocale)
+private val shortHistoryDateFormatter: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("EEE, d MMM", indonesianLocale)
+
+private fun formatIndonesianFullDate(date: LocalDate): String =
+    date.format(fullDateFormatter)
+
+private fun formatRelativeLabel(date: LocalDate, today: LocalDate = LocalDate.now()): String =
+    when (date) {
+        today -> "Hari ini"
+        today.minusDays(1) -> "Kemarin"
+        else -> date.toString()
+    }
+
+private fun formatHistoryDate(date: LocalDate, today: LocalDate = LocalDate.now()): String =
+    when (date) {
+        today -> "Hari ini · ${date.format(shortHistoryDateFormatter)}"
+        today.minusDays(1) -> "Kemarin · ${date.format(shortHistoryDateFormatter)}"
+        else -> date.format(shortHistoryDateFormatter)
+    }

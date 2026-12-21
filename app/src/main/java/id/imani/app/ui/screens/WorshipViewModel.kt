@@ -15,6 +15,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -29,25 +31,43 @@ data class WorshipItemUi(
 }
 
 data class WorshipUiState(
-    val todayDate: String = LocalDate.now().toString(),
+    val selectedDate: LocalDate = LocalDate.now(),
+    val isToday: Boolean = true,
+    val canGoNext: Boolean = false,
     val prayers: List<WorshipItemUi> = emptyList(),
     val customActivities: List<WorshipItemUi> = emptyList(),
     val isLoading: Boolean = true
 )
 
+data class ActivityHistoryEntryUi(
+    val date: LocalDate,
+    val log: ActivityLogEntity?
+) {
+    val isRecorded: Boolean get() = log != null
+    val statusText: String get() = if (isRecorded) "Tercatat" else "Belum dicatat"
+}
+
+data class ActivityHistoryUiState(
+    val activity: ActivityEntity,
+    val entries: List<ActivityHistoryEntryUi> = emptyList()
+)
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class WorshipViewModel(
-    private val repository: WorshipRepository
+    private val repository: WorshipRepository,
+    private val todayProvider: () -> LocalDate = { LocalDate.now() }
 ) : ViewModel() {
 
-    private val currentDateFlow = MutableStateFlow(LocalDate.now().toString())
+    private val selectedDateFlow = MutableStateFlow(todayProvider())
+    private val historyActivityFlow = MutableStateFlow<ActivityEntity?>(null)
 
-    val uiState: StateFlow<WorshipUiState> = currentDateFlow
+    val uiState: StateFlow<WorshipUiState> = selectedDateFlow
         .flatMapLatest { date ->
             combine(
                 repository.observeActiveActivities(),
-                repository.observeLogsForDate(date)
+                repository.observeLogsForDate(date.toString())
             ) { activities, logs ->
+                val today = todayProvider()
                 val logsByActivityId = logs.associateBy { it.activityId }
                 val prayers = activities
                     .filter { it.category == WorshipRepository.CATEGORY_SALAT_WAJIB }
@@ -58,7 +78,9 @@ class WorshipViewModel(
                     .map { WorshipItemUi(it, logsByActivityId[it.id]) }
 
                 WorshipUiState(
-                    todayDate = date,
+                    selectedDate = date,
+                    isToday = date == today,
+                    canGoNext = date.isBefore(today),
                     prayers = prayers,
                     customActivities = custom,
                     isLoading = false
@@ -68,21 +90,65 @@ class WorshipViewModel(
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = WorshipUiState()
+            initialValue = WorshipUiState(selectedDate = todayProvider())
+        )
+
+    val historyUiState: StateFlow<ActivityHistoryUiState?> = historyActivityFlow
+        .flatMapLatest { activity ->
+            if (activity == null) {
+                flowOf(null)
+            } else {
+                repository.observeActivityHistory(activity.id).map { logs ->
+                    buildActivityHistory(
+                        activity = activity,
+                        logs = logs,
+                        endDate = todayProvider(),
+                        days = HISTORY_DAYS
+                    )
+                }
+            }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = null
         )
 
     fun refreshDate() {
-        val today = LocalDate.now().toString()
-        if (currentDateFlow.value != today) {
-            currentDateFlow.value = today
+        val clamped = clampToToday(selectedDateFlow.value, todayProvider())
+        if (selectedDateFlow.value != clamped) {
+            selectedDateFlow.value = clamped
         }
+    }
+
+    fun selectPreviousDay() {
+        selectedDateFlow.value = selectedDateFlow.value.minusDays(1)
+    }
+
+    fun selectNextDay() {
+        val next = clampToToday(selectedDateFlow.value.plusDays(1), todayProvider())
+        if (selectedDateFlow.value != next) {
+            selectedDateFlow.value = next
+        }
+    }
+
+    fun selectToday() {
+        selectedDateFlow.value = todayProvider()
+    }
+
+    fun openHistory(activity: ActivityEntity) {
+        historyActivityFlow.value = activity
+    }
+
+    fun closeHistory() {
+        historyActivityFlow.value = null
     }
 
     fun toggleChecklist(item: WorshipItemUi) {
         viewModelScope.launch {
             repository.toggleChecklistLog(
                 activityId = item.activity.id,
-                logDate = currentDateFlow.value,
+                logDate = selectedDateFlow.value.toString(),
                 isCurrentlyRecorded = item.isRecorded
             )
         }
@@ -93,7 +159,7 @@ class WorshipViewModel(
             val next = item.currentValue + 1.0
             repository.setCounterLog(
                 activityId = item.activity.id,
-                logDate = currentDateFlow.value,
+                logDate = selectedDateFlow.value.toString(),
                 newValue = next
             )
         }
@@ -104,7 +170,7 @@ class WorshipViewModel(
             val next = (item.currentValue - 1.0).coerceAtLeast(0.0)
             repository.setCounterLog(
                 activityId = item.activity.id,
-                logDate = currentDateFlow.value,
+                logDate = selectedDateFlow.value.toString(),
                 newValue = next
             )
         }
@@ -151,6 +217,8 @@ class WorshipViewModel(
     }
 
     companion object {
+        const val HISTORY_DAYS = 14
+
         val Factory: ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 val app = this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as ImaniApplication
@@ -158,4 +226,24 @@ class WorshipViewModel(
             }
         }
     }
+}
+
+internal fun clampToToday(candidate: LocalDate, today: LocalDate): LocalDate =
+    if (candidate.isAfter(today)) today else candidate
+
+internal fun buildActivityHistory(
+    activity: ActivityEntity,
+    logs: List<ActivityLogEntity>,
+    endDate: LocalDate,
+    days: Int = WorshipViewModel.HISTORY_DAYS
+): ActivityHistoryUiState {
+    val logsByDate = logs.associateBy { it.logDate }
+    val entries = (0 until days).map { offset ->
+        val date = endDate.minusDays(offset.toLong())
+        ActivityHistoryEntryUi(
+            date = date,
+            log = logsByDate[date.toString()]
+        )
+    }
+    return ActivityHistoryUiState(activity = activity, entries = entries)
 }
