@@ -74,4 +74,136 @@ class WorshipDateAndHistoryTest {
         assertEquals(LocalDate.of(2026, 12, 18), history.entries[3].date)
         assertFalse(history.entries[3].isRecorded)
     }
+
+    @Test
+    fun validateActivityFormRejectsInvalidInputsAndAcceptsValidOnes() {
+        assertTrue(
+            validateActivityForm("   ", WorshipRepository.TYPE_CHECKLIST, "", "") is ValidationResult.Invalid
+        )
+        assertTrue(
+            validateActivityForm("Tilawah", WorshipRepository.TYPE_QUANTITY, "   ", "5") is ValidationResult.Invalid
+        )
+        assertTrue(
+            validateActivityForm("Tilawah", WorshipRepository.TYPE_QUANTITY, "halaman", "0") is ValidationResult.Invalid
+        )
+        assertTrue(
+            validateActivityForm("Kajian", WorshipRepository.TYPE_DURATION, "", "-10") is ValidationResult.Invalid
+        )
+        assertTrue(
+            validateActivityForm("Kajian", WorshipRepository.TYPE_DURATION, "", "abc") is ValidationResult.Invalid
+        )
+
+        val validQuantity = validateActivityForm(" Tilawah ", WorshipRepository.TYPE_QUANTITY, " halaman ", "2,5")
+        assertTrue(validQuantity is ValidationResult.Valid)
+        val qValue = (validQuantity as ValidationResult.Valid).value
+        assertEquals("Tilawah", qValue.name)
+        assertEquals("halaman", qValue.unit)
+        assertEquals(2.5, qValue.targetValue ?: 0.0, 0.0)
+
+        val validDuration = validateActivityForm("Kajian", WorshipRepository.TYPE_DURATION, "", "30")
+        assertTrue(validDuration is ValidationResult.Valid)
+        val dValue = (validDuration as ValidationResult.Valid).value
+        assertEquals("menit", dValue.unit)
+        assertEquals(30.0, dValue.targetValue ?: 0.0, 0.0)
+    }
+
+    @Test
+    fun validatePositiveNumberAndNoteInputEnforceBounds() {
+        assertTrue(validatePositiveNumberInput("", "Jumlah") is ValidationResult.Invalid)
+        assertTrue(validatePositiveNumberInput("0", "Jumlah") is ValidationResult.Invalid)
+        assertTrue(validatePositiveNumberInput("-3", "Durasi") is ValidationResult.Invalid)
+        assertTrue(validatePositiveNumberInput("abc", "Durasi") is ValidationResult.Invalid)
+
+        val decimal = validatePositiveNumberInput(" 3,5 ", "Jumlah")
+        assertTrue(decimal is ValidationResult.Valid)
+        assertEquals(3.5, (decimal as ValidationResult.Valid).value, 0.0)
+
+        assertTrue(validateNoteInput("   ") is ValidationResult.Invalid)
+        val validNote = validateNoteInput("  Catatan singkat  ")
+        assertTrue(validNote is ValidationResult.Valid)
+        assertEquals("Catatan singkat", (validNote as ValidationResult.Valid).value)
+    }
+
+    @Test
+    fun formatHistoryAndSubtitleSupportQuantityDurationAndNotes() {
+        val date = LocalDate.of(2026, 12, 23)
+        val quantityActivity = ActivityEntity(
+            id = "q1",
+            name = "Tilawah",
+            category = WorshipRepository.CATEGORY_CUSTOM,
+            trackingType = WorshipRepository.TYPE_QUANTITY,
+            unit = "halaman",
+            targetValue = 5.0,
+            createdAt = 1L,
+            updatedAt = 1L
+        )
+        val quantityLog = ActivityLogEntity(
+            id = ActivityLogEntity.dailyId("q1", date.toString()),
+            activityId = "q1",
+            logDate = date.toString(),
+            value = 3.0,
+            updatedAt = 10L
+        )
+        assertEquals(
+            "Tercatat · 3 / 5 halaman",
+            formatHistoryStatusLabel(quantityActivity, ActivityHistoryEntryUi(date, quantityLog))
+        )
+        assertEquals(
+            "Belum dicatat",
+            formatHistoryStatusLabel(quantityActivity, ActivityHistoryEntryUi(date, null))
+        )
+        assertEquals(
+            "Tercatat · 3 / 5 halaman",
+            formatActivitySubtitle(WorshipItemUi(quantityActivity, quantityLog))
+        )
+
+        val durationActivity = ActivityEntity(
+            id = "d1",
+            name = "Kajian",
+            category = WorshipRepository.CATEGORY_CUSTOM,
+            trackingType = WorshipRepository.TYPE_DURATION,
+            unit = "menit",
+            createdAt = 1L,
+            updatedAt = 1L
+        )
+        val durationLog = ActivityLogEntity(
+            id = ActivityLogEntity.dailyId("d1", date.toString()),
+            activityId = "d1",
+            logDate = date.toString(),
+            value = 15.0,
+            updatedAt = 10L
+        )
+        assertEquals(
+            "Tercatat · 15 menit",
+            formatHistoryStatusLabel(durationActivity, ActivityHistoryEntryUi(date, durationLog))
+        )
+        assertEquals(
+            "Belum dicatat · durasi (menit)",
+            formatActivitySubtitle(WorshipItemUi(durationActivity, null))
+        )
+
+        val notesActivity = ActivityEntity(
+            id = "n1",
+            name = "Catatan",
+            category = WorshipRepository.CATEGORY_CUSTOM,
+            trackingType = WorshipRepository.TYPE_NOTES,
+            createdAt = 1L,
+            updatedAt = 1L
+        )
+        val notesLog = ActivityLogEntity(
+            id = ActivityLogEntity.dailyId("n1", date.toString()),
+            activityId = "n1",
+            logDate = date.toString(),
+            note = "Bersyukur hari ini",
+            updatedAt = 10L
+        )
+        assertEquals(
+            "Tercatat · Bersyukur hari ini",
+            formatHistoryStatusLabel(notesActivity, ActivityHistoryEntryUi(date, notesLog))
+        )
+        assertEquals(
+            "Tercatat · Bersyukur hari ini",
+            formatActivitySubtitle(WorshipItemUi(notesActivity, notesLog))
+        )
+    }
 }

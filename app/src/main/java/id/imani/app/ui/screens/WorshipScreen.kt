@@ -3,6 +3,8 @@ package id.imani.app.ui.screens
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -49,6 +51,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import id.imani.app.data.local.entity.ActivityEntity
@@ -70,6 +73,8 @@ fun WorshipScreen(
     var showFormDialog by remember { mutableStateOf(false) }
     var editingActivity by remember { mutableStateOf<ActivityEntity?>(null) }
     var archivingActivity by remember { mutableStateOf<ActivityEntity?>(null) }
+    var loggingNumericItem by remember { mutableStateOf<WorshipItemUi?>(null) }
+    var loggingNoteItem by remember { mutableStateOf<WorshipItemUi?>(null) }
 
     LaunchedEffect(Unit) {
         viewModel.refreshDate()
@@ -181,6 +186,8 @@ fun WorshipScreen(
                         onToggleChecklist = { viewModel.toggleChecklist(item) },
                         onIncrement = { viewModel.incrementCounter(item) },
                         onDecrement = { viewModel.decrementCounter(item) },
+                        onOpenNumericInput = { loggingNumericItem = item },
+                        onOpenNoteInput = { loggingNoteItem = item },
                         onHistory = { viewModel.openHistory(item.activity) },
                         onEdit = {
                             editingActivity = item.activity
@@ -259,6 +266,36 @@ fun WorshipScreen(
         ActivityHistoryDialog(
             history = history,
             onDismiss = { viewModel.closeHistory() }
+        )
+    }
+
+    loggingNumericItem?.let { item ->
+        LogValueDialog(
+            item = item,
+            onDismiss = { loggingNumericItem = null },
+            onSave = { value ->
+                viewModel.saveNumericLog(item, value)
+                loggingNumericItem = null
+            },
+            onClear = {
+                viewModel.clearLog(item)
+                loggingNumericItem = null
+            }
+        )
+    }
+
+    loggingNoteItem?.let { item ->
+        LogNoteDialog(
+            item = item,
+            onDismiss = { loggingNoteItem = null },
+            onSave = { note ->
+                viewModel.saveNoteLog(item, note)
+                loggingNoteItem = null
+            },
+            onClear = {
+                viewModel.clearLog(item)
+                loggingNoteItem = null
+            }
         )
     }
 }
@@ -340,8 +377,7 @@ private fun ActivityHistoryDialog(
     history: ActivityHistoryUiState,
     onDismiss: () -> Unit
 ) {
-    val isCounter = history.activity.trackingType == WorshipRepository.TYPE_COUNTER
-    val unitLabel = history.activity.unit?.takeIf { it.isNotBlank() }
+    val isNotes = history.activity.trackingType == WorshipRepository.TYPE_NOTES
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -362,36 +398,42 @@ private fun ActivityHistoryDialog(
                     .heightIn(max = 340.dp)
             ) {
                 items(history.entries, key = { it.date.toString() }) { entry ->
-                    val statusLabel = when {
-                        !entry.isRecorded -> "Belum dicatat"
-                        isCounter -> {
-                            val valueText = formatNumber(entry.log?.value ?: 0.0)
-                            if (unitLabel != null) "Tercatat · $valueText $unitLabel" else "Tercatat · $valueText"
-                        }
-                        else -> "Tercatat"
-                    }
+                    val statusLabel = formatHistoryStatusLabel(history.activity, entry)
+                    val noteText = entry.log?.note?.trim().orEmpty()
 
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Text(
-                            text = formatHistoryDate(entry.date),
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        Text(
-                            text = statusLabel,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = if (entry.isRecorded) FontWeight.Medium else FontWeight.Normal,
-                            color = if (entry.isRecorded) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            }
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = formatHistoryDate(entry.date),
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Text(
+                                text = if (isNotes && entry.isRecorded) "Tercatat" else statusLabel,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = if (entry.isRecorded) FontWeight.Medium else FontWeight.Normal,
+                                color = if (entry.isRecorded) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
+                        if (isNotes && entry.isRecorded && noteText.isNotEmpty()) {
+                            Text(
+                                text = noteText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
                 }
@@ -411,21 +453,34 @@ private fun CustomActivityCard(
     onToggleChecklist: () -> Unit,
     onIncrement: () -> Unit,
     onDecrement: () -> Unit,
+    onOpenNumericInput: () -> Unit,
+    onOpenNoteInput: () -> Unit,
     onHistory: () -> Unit,
     onEdit: () -> Unit
 ) {
     val activity = item.activity
-    val isCounter = activity.trackingType == WorshipRepository.TYPE_COUNTER
+    val type = activity.trackingType
+    val isChecklist = type == WorshipRepository.TYPE_CHECKLIST
+    val isCounter = type == WorshipRepository.TYPE_COUNTER
+    val isNumericDialog = type == WorshipRepository.TYPE_QUANTITY || type == WorshipRepository.TYPE_DURATION
+    val isNotes = type == WorshipRepository.TYPE_NOTES
+
+    val cardClickModifier = when {
+        isChecklist -> Modifier.clickable(onClick = onToggleChecklist)
+        isNumericDialog -> Modifier.clickable(onClick = onOpenNumericInput)
+        isNotes -> Modifier.clickable(onClick = onOpenNoteInput)
+        else -> Modifier
+    }
 
     SoftCard {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .then(if (!isCounter) Modifier.clickable(onClick = onToggleChecklist) else Modifier)
+                .then(cardClickModifier)
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (!isCounter) {
+            if (isChecklist) {
                 Icon(
                     imageVector = if (item.isRecorded) {
                         Icons.Default.CheckCircle
@@ -448,8 +503,10 @@ private fun CustomActivityCard(
             ) {
                 Text(activity.name, fontWeight = FontWeight.SemiBold)
                 Text(
-                    text = buildActivitySubtitle(item),
+                    text = formatActivitySubtitle(item),
                     style = MaterialTheme.typography.bodySmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                     color = if (item.isRecorded) {
                         MaterialTheme.colorScheme.primary
                     } else {
@@ -487,6 +544,13 @@ private fun CustomActivityCard(
                         )
                     }
                 }
+            } else if (isNumericDialog || isNotes) {
+                Text(
+                    text = if (item.isRecorded) "Ubah" else "Catat",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 8.dp)
+                )
             }
 
             IconButton(
@@ -514,6 +578,7 @@ private fun CustomActivityCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ActivityFormDialog(
     initialActivity: ActivityEntity?,
@@ -531,13 +596,30 @@ private fun ActivityFormDialog(
     var unit by remember(initialActivity) { mutableStateOf(initialActivity?.unit.orEmpty()) }
     var errorText by remember { mutableStateOf<String?>(null) }
 
+    val showTargetField = trackingType == WorshipRepository.TYPE_COUNTER ||
+        trackingType == WorshipRepository.TYPE_QUANTITY ||
+        trackingType == WorshipRepository.TYPE_DURATION
+    val showUnitField = trackingType == WorshipRepository.TYPE_COUNTER ||
+        trackingType == WorshipRepository.TYPE_QUANTITY
+
+    val typeOptions = listOf(
+        WorshipRepository.TYPE_CHECKLIST to "Checklist",
+        WorshipRepository.TYPE_COUNTER to "Counter",
+        WorshipRepository.TYPE_QUANTITY to "Jumlah",
+        WorshipRepository.TYPE_DURATION to "Durasi",
+        WorshipRepository.TYPE_NOTES to "Catatan"
+    )
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(if (initialActivity == null) "Tambah aktivitas" else "Edit aktivitas")
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = {
@@ -546,7 +628,7 @@ private fun ActivityFormDialog(
                     },
                     label = { Text("Nama aktivitas") },
                     singleLine = true,
-                    isError = errorText != null,
+                    isError = errorText != null && name.isBlank(),
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -556,21 +638,24 @@ private fun ActivityFormDialog(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = trackingType == WorshipRepository.TYPE_CHECKLIST,
-                            onClick = { trackingType = WorshipRepository.TYPE_CHECKLIST },
-                            label = { Text("Checklist") }
-                        )
-                        FilterChip(
-                            selected = trackingType == WorshipRepository.TYPE_COUNTER,
-                            onClick = { trackingType = WorshipRepository.TYPE_COUNTER },
-                            label = { Text("Counter") }
-                        )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        typeOptions.forEach { (typeValue, label) ->
+                            FilterChip(
+                                selected = trackingType == typeValue,
+                                onClick = {
+                                    trackingType = typeValue
+                                    errorText = null
+                                },
+                                label = { Text(label) }
+                            )
+                        }
                     }
                 }
 
-                if (trackingType == WorshipRepository.TYPE_COUNTER) {
+                if (showTargetField) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = targetText,
@@ -578,19 +663,32 @@ private fun ActivityFormDialog(
                                 targetText = it
                                 errorText = null
                             },
-                            label = { Text("Target (opsional)") },
+                            label = {
+                                Text(
+                                    if (trackingType == WorshipRepository.TYPE_DURATION) {
+                                        "Target menit (opsional)"
+                                    } else {
+                                        "Target (opsional)"
+                                    }
+                                )
+                            },
                             singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             modifier = Modifier.weight(1f)
                         )
-                        OutlinedTextField(
-                            value = unit,
-                            onValueChange = { unit = it },
-                            label = { Text("Satuan (opsional)") },
-                            placeholder = { Text("halaman") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
+                        if (showUnitField) {
+                            OutlinedTextField(
+                                value = unit,
+                                onValueChange = {
+                                    unit = it
+                                    errorText = null
+                                },
+                                label = { Text("Satuan (opsional)") },
+                                placeholder = { Text("halaman") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                 }
 
@@ -618,27 +716,15 @@ private fun ActivityFormDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val trimmedName = name.trim()
-                    if (trimmedName.isEmpty()) {
-                        errorText = "Nama aktivitas wajib diisi."
-                        return@Button
+                    when (val result = validateActivityForm(name, trackingType, unit, targetText)) {
+                        is ValidationResult.Invalid -> errorText = result.message
+                        is ValidationResult.Valid -> onSave(
+                            result.value.name,
+                            result.value.trackingType,
+                            result.value.unit,
+                            result.value.targetValue
+                        )
                     }
-                    val parsedTarget = if (trackingType == WorshipRepository.TYPE_COUNTER && targetText.isNotBlank()) {
-                        val value = targetText.trim().replace(',', '.').toDoubleOrNull()
-                        if (value == null || value <= 0.0) {
-                            errorText = "Target harus berupa angka lebih dari 0."
-                            return@Button
-                        }
-                        value
-                    } else {
-                        null
-                    }
-                    onSave(
-                        trimmedName,
-                        trackingType,
-                        unit.trim().takeIf { it.isNotEmpty() },
-                        parsedTarget
-                    )
                 }
             ) {
                 Text("Simpan")
@@ -652,18 +738,152 @@ private fun ActivityFormDialog(
     )
 }
 
-private fun buildActivitySubtitle(item: WorshipItemUi): String {
-    val activity = item.activity
-    val parts = mutableListOf(item.statusText)
-    if (activity.trackingType == WorshipRepository.TYPE_COUNTER) {
-        val unitLabel = activity.unit?.takeIf { it.isNotBlank() }
-        if (unitLabel != null) {
-            parts.add(unitLabel)
-        }
-    } else {
-        parts.add("checklist")
+@Composable
+private fun LogValueDialog(
+    item: WorshipItemUi,
+    onDismiss: () -> Unit,
+    onSave: (Double) -> Unit,
+    onClear: () -> Unit
+) {
+    val isDuration = item.activity.trackingType == WorshipRepository.TYPE_DURATION
+    val unitLabel = if (isDuration) "menit" else item.activity.unit?.takeIf { it.isNotBlank() }
+    val fieldLabel = if (isDuration) "Durasi" else "Jumlah"
+
+    var valueText by remember(item) {
+        mutableStateOf(if (item.isRecorded) formatNumber(item.currentValue) else "")
     }
-    return parts.joinToString(" · ")
+    var errorText by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(item.activity.name) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = valueText,
+                    onValueChange = {
+                        valueText = it
+                        errorText = null
+                    },
+                    label = {
+                        Text(if (unitLabel != null) "$fieldLabel ($unitLabel)" else fieldLabel)
+                    },
+                    placeholder = {
+                        Text(if (isDuration) "Contoh: 15" else "Contoh: 3")
+                    },
+                    singleLine = true,
+                    isError = errorText != null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (errorText != null) {
+                    Text(
+                        text = errorText!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+                if (item.isRecorded) {
+                    TextButton(
+                        onClick = onClear,
+                        contentPadding = PaddingValues(0.dp)
+                    ) {
+                        Text(
+                            text = "Hapus catatan hari ini",
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    when (val result = validatePositiveNumberInput(valueText, fieldLabel)) {
+                        is ValidationResult.Invalid -> errorText = result.message
+                        is ValidationResult.Valid -> onSave(result.value)
+                    }
+                }
+            ) {
+                Text("Simpan")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Batal")
+            }
+        }
+    )
+}
+
+@Composable
+private fun LogNoteDialog(
+    item: WorshipItemUi,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit,
+    onClear: () -> Unit
+) {
+    var noteText by remember(item) {
+        mutableStateOf(item.todayLog?.note.orEmpty())
+    }
+    var errorText by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(item.activity.name) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = noteText,
+                    onValueChange = {
+                        noteText = it
+                        errorText = null
+                    },
+                    label = { Text("Catatan harian") },
+                    placeholder = { Text("Tulis catatan singkat...") },
+                    minLines = 3,
+                    maxLines = 5,
+                    isError = errorText != null,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (errorText != null) {
+                    Text(
+                        text = errorText!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+                if (item.isRecorded) {
+                    TextButton(
+                        onClick = onClear,
+                        contentPadding = PaddingValues(0.dp)
+                    ) {
+                        Text(
+                            text = "Hapus catatan hari ini",
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    when (val result = validateNoteInput(noteText)) {
+                        is ValidationResult.Invalid -> errorText = result.message
+                        is ValidationResult.Valid -> onSave(result.value)
+                    }
+                }
+            ) {
+                Text("Simpan")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Batal")
+            }
+        }
+    )
 }
 
 private fun formatCounterProgress(item: WorshipItemUi): String {
@@ -675,9 +895,6 @@ private fun formatCounterProgress(item: WorshipItemUi): String {
         current
     }
 }
-
-private fun formatNumber(value: Double): String =
-    if (value % 1.0 == 0.0) value.toInt().toString() else value.toString()
 
 private val indonesianLocale: Locale = Locale.forLanguageTag("id-ID")
 private val fullDateFormatter: DateTimeFormatter =

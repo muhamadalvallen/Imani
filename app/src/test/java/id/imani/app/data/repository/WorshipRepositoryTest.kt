@@ -136,4 +136,62 @@ class WorshipRepositoryTest {
         val history = repository.observeActivityHistory("prayer_subuh").first()
         assertEquals(listOf("2026-12-21", "2026-12-19"), history.map { it.logDate })
     }
+
+    @Test
+    fun quantityDurationAndNotesPersistAndClearCorrectly() = runBlocking {
+        val activityDao = FakeActivityDao()
+        val logDao = FakeActivityLogDao()
+        val repository = WorshipRepository(activityDao, logDao)
+        val date = "2026-12-23"
+
+        val quantity = repository.createCustomActivity(
+            name = "Tilawah",
+            trackingType = WorshipRepository.TYPE_QUANTITY,
+            unit = " halaman ",
+            targetValue = 5.0,
+            nowMillis = 100L
+        )
+        assertEquals(WorshipRepository.TYPE_QUANTITY, quantity.trackingType)
+        assertEquals("halaman", quantity.unit)
+        assertEquals(5.0, quantity.targetValue ?: 0.0, 0.0)
+
+        val duration = repository.createCustomActivity(
+            name = "Kajian",
+            trackingType = WorshipRepository.TYPE_DURATION,
+            unit = null,
+            targetValue = 30.0,
+            nowMillis = 110L
+        )
+        assertEquals(WorshipRepository.TYPE_DURATION, duration.trackingType)
+        assertEquals("menit", duration.unit)
+        assertEquals(30.0, duration.targetValue ?: 0.0, 0.0)
+
+        val notes = repository.createCustomActivity(
+            name = "Catatan Harian",
+            trackingType = WorshipRepository.TYPE_NOTES,
+            nowMillis = 120L
+        )
+        assertEquals(WorshipRepository.TYPE_NOTES, notes.trackingType)
+
+        repository.setNumericLog(quantity.id, date, 2.5, nowMillis = 200L)
+        repository.setNumericLog(duration.id, date, 15.0, nowMillis = 210L)
+        repository.saveNoteLog(notes.id, date, "  Alhamdulillah lancar  ", nowMillis = 220L)
+
+        val logs = repository.observeLogsForDate(date).first().associateBy { it.activityId }
+        assertEquals(2.5, logs[quantity.id]?.value ?: 0.0, 0.0)
+        assertEquals(15.0, logs[duration.id]?.value ?: 0.0, 0.0)
+        assertEquals("Alhamdulillah lancar", logs[notes.id]?.note)
+
+        var rejected = false
+        try {
+            repository.saveNoteLog(notes.id, "2026-12-22", "   ", nowMillis = 230L)
+        } catch (_: IllegalArgumentException) {
+            rejected = true
+        }
+        assertTrue(rejected)
+        assertTrue(repository.observeLogsForDate("2026-12-22").first().isEmpty())
+
+        repository.clearLog(notes.id, date, nowMillis = 240L)
+        assertTrue(repository.observeLogsForDate(date).first().none { it.activityId == notes.id })
+    }
 }

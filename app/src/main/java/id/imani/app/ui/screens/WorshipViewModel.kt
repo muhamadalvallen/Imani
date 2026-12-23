@@ -176,6 +176,35 @@ class WorshipViewModel(
         }
     }
 
+    fun saveNumericLog(item: WorshipItemUi, value: Double) {
+        viewModelScope.launch {
+            repository.setNumericLog(
+                activityId = item.activity.id,
+                logDate = selectedDateFlow.value.toString(),
+                newValue = value
+            )
+        }
+    }
+
+    fun saveNoteLog(item: WorshipItemUi, note: String) {
+        viewModelScope.launch {
+            repository.saveNoteLog(
+                activityId = item.activity.id,
+                logDate = selectedDateFlow.value.toString(),
+                note = note
+            )
+        }
+    }
+
+    fun clearLog(item: WorshipItemUi) {
+        viewModelScope.launch {
+            repository.clearLog(
+                activityId = item.activity.id,
+                logDate = selectedDateFlow.value.toString()
+            )
+        }
+    }
+
     fun createCustomActivity(
         name: String,
         trackingType: String,
@@ -246,4 +275,178 @@ internal fun buildActivityHistory(
         )
     }
     return ActivityHistoryUiState(activity = activity, entries = entries)
+}
+
+internal sealed interface ValidationResult<out T> {
+    data class Valid<T>(val value: T) : ValidationResult<T>
+    data class Invalid(val message: String) : ValidationResult<Nothing>
+}
+
+internal data class ValidatedActivityForm(
+    val name: String,
+    val trackingType: String,
+    val unit: String?,
+    val targetValue: Double?
+)
+
+internal fun validateActivityForm(
+    name: String,
+    trackingType: String,
+    unit: String,
+    targetText: String
+): ValidationResult<ValidatedActivityForm> {
+    val trimmedName = name.trim()
+    if (trimmedName.isEmpty()) {
+        return ValidationResult.Invalid("Nama aktivitas wajib diisi.")
+    }
+
+    val supportsUnit = trackingType == WorshipRepository.TYPE_COUNTER ||
+        trackingType == WorshipRepository.TYPE_QUANTITY
+    val trimmedUnit = unit.trim()
+    if (supportsUnit && unit.isNotEmpty() && trimmedUnit.isEmpty()) {
+        return ValidationResult.Invalid("Satuan tidak boleh hanya berisi spasi.")
+    }
+
+    val supportsTarget = trackingType == WorshipRepository.TYPE_COUNTER ||
+        trackingType == WorshipRepository.TYPE_QUANTITY ||
+        trackingType == WorshipRepository.TYPE_DURATION
+    val parsedTarget = if (supportsTarget && targetText.isNotEmpty()) {
+        if (targetText.isBlank()) {
+            return ValidationResult.Invalid("Target harus berupa angka lebih dari 0.")
+        }
+        val value = targetText.trim().replace(',', '.').toDoubleOrNull()
+        if (value == null || value.isNaN() || value.isInfinite() || value <= 0.0) {
+            return ValidationResult.Invalid("Target harus berupa angka lebih dari 0.")
+        }
+        value
+    } else {
+        null
+    }
+
+    val resolvedUnit = when (trackingType) {
+        WorshipRepository.TYPE_COUNTER, WorshipRepository.TYPE_QUANTITY -> trimmedUnit.takeIf { it.isNotEmpty() }
+        WorshipRepository.TYPE_DURATION -> "menit"
+        else -> null
+    }
+
+    return ValidationResult.Valid(
+        ValidatedActivityForm(
+            name = trimmedName,
+            trackingType = trackingType,
+            unit = resolvedUnit,
+            targetValue = parsedTarget
+        )
+    )
+}
+
+internal fun validatePositiveNumberInput(
+    input: String,
+    fieldLabel: String
+): ValidationResult<Double> {
+    val trimmed = input.trim()
+    if (trimmed.isEmpty()) {
+        return ValidationResult.Invalid("$fieldLabel wajib diisi.")
+    }
+    val value = trimmed.replace(',', '.').toDoubleOrNull()
+    if (value == null || value.isNaN() || value.isInfinite() || value <= 0.0) {
+        return ValidationResult.Invalid("$fieldLabel harus berupa angka lebih dari 0.")
+    }
+    return ValidationResult.Valid(value)
+}
+
+internal fun validateNoteInput(input: String): ValidationResult<String> {
+    val trimmed = input.trim()
+    if (trimmed.isEmpty()) {
+        return ValidationResult.Invalid("Catatan tidak boleh kosong.")
+    }
+    return ValidationResult.Valid(trimmed)
+}
+
+internal fun formatNumber(value: Double): String =
+    if (value % 1.0 == 0.0 && value <= Long.MAX_VALUE && value >= Long.MIN_VALUE) {
+        value.toLong().toString()
+    } else {
+        value.toString()
+    }
+
+internal fun formatValueWithTargetAndUnit(
+    value: Double,
+    targetValue: Double?,
+    unit: String?
+): String {
+    val current = formatNumber(value)
+    val base = if (targetValue != null && targetValue > 0.0) {
+        "$current / ${formatNumber(targetValue)}"
+    } else {
+        current
+    }
+    val unitLabel = unit?.trim()?.takeIf { it.isNotEmpty() }
+    return if (unitLabel != null) "$base $unitLabel" else base
+}
+
+internal fun formatActivitySubtitle(item: WorshipItemUi): String {
+    val activity = item.activity
+    return when (activity.trackingType) {
+        WorshipRepository.TYPE_COUNTER -> {
+            val unitLabel = activity.unit?.takeIf { it.isNotBlank() }
+            if (unitLabel != null) "${item.statusText} · $unitLabel" else item.statusText
+        }
+        WorshipRepository.TYPE_QUANTITY -> {
+            if (item.isRecorded) {
+                val formatted = formatValueWithTargetAndUnit(item.currentValue, activity.targetValue, activity.unit)
+                "${item.statusText} · $formatted"
+            } else {
+                val unitLabel = activity.unit?.takeIf { it.isNotBlank() } ?: "jumlah"
+                "${item.statusText} · $unitLabel"
+            }
+        }
+        WorshipRepository.TYPE_DURATION -> {
+            if (item.isRecorded) {
+                val formatted = formatValueWithTargetAndUnit(item.currentValue, activity.targetValue, "menit")
+                "${item.statusText} · $formatted"
+            } else {
+                "${item.statusText} · durasi (menit)"
+            }
+        }
+        WorshipRepository.TYPE_NOTES -> {
+            val notePreview = item.todayLog?.note?.trim()?.replace('\n', ' ')?.takeIf { it.isNotEmpty() }
+            if (item.isRecorded && notePreview != null) {
+                "${item.statusText} · $notePreview"
+            } else {
+                "${item.statusText} · catatan"
+            }
+        }
+        else -> "${item.statusText} · checklist"
+    }
+}
+
+internal fun formatHistoryStatusLabel(
+    activity: ActivityEntity,
+    entry: ActivityHistoryEntryUi
+): String {
+    if (!entry.isRecorded) return "Belum dicatat"
+    return when (activity.trackingType) {
+        WorshipRepository.TYPE_COUNTER,
+        WorshipRepository.TYPE_QUANTITY -> {
+            val formatted = formatValueWithTargetAndUnit(
+                value = entry.log?.value ?: 0.0,
+                targetValue = activity.targetValue,
+                unit = activity.unit
+            )
+            "Tercatat · $formatted"
+        }
+        WorshipRepository.TYPE_DURATION -> {
+            val formatted = formatValueWithTargetAndUnit(
+                value = entry.log?.value ?: 0.0,
+                targetValue = activity.targetValue,
+                unit = "menit"
+            )
+            "Tercatat · $formatted"
+        }
+        WorshipRepository.TYPE_NOTES -> {
+            val note = entry.log?.note?.trim().orEmpty()
+            if (note.isNotEmpty()) "Tercatat · $note" else "Tercatat"
+        }
+        else -> "Tercatat"
+    }
 }
