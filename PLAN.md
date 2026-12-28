@@ -255,7 +255,7 @@ Work one small task at a time. Keep this checklist updated after each completed 
 - [x] Add repository and ViewModel for activities.
 - [x] Implement create/edit/archive/delete custom activities.
 - [x] Implement the five-prayer tracker as a built-in activity group.
-- [ ] Implement the five tracking types and input validation.
+- [x] Implement the five tracking types and input validation.
 - [x] Persist dated logs in Room.
 - [x] Implement log edit/delete and activity history.
 - [x] Add DAO/repository/ViewModel tests for core rules.

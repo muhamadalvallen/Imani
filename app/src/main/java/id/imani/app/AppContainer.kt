@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import id.imani.app.data.local.ImaniDatabase
 import id.imani.app.data.local.imaniSettingsDataStore
+import id.imani.app.data.repository.ReflectionRepository
 import id.imani.app.data.repository.WorshipRepository
 
 /**
@@ -26,6 +27,12 @@ class AppContainer(context: Context) {
         WorshipRepository(
             activityDao = database.activityDao(),
             activityLogDao = database.activityLogDao()
+        )
+    }
+
+    val reflectionRepository: ReflectionRepository by lazy {
+        ReflectionRepository(
+            reflectionDao = database.reflectionDao()
         )
     }
 }
