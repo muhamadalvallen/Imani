@@ -277,21 +277,21 @@ Work one small task at a time. Keep this checklist updated after each completed 
 ### M4 — Reflection journal
 
 - [ ] Implement journal list and date grouping.
-- [ ] Implement create/edit/delete journal entries.
+- [x] Implement create/edit/delete journal entries.
 - [ ] Add optional prompts and optional lesson linking.
-- [ ] Add explicit confirmation for destructive actions.
-- [ ] Ensure journal text is excluded from logs and analytics.
-- [ ] Add repository/ViewModel tests.
+- [x] Add explicit confirmation for destructive actions.
+- [x] Ensure journal text is excluded from logs and analytics.
+- [x] Add repository/ViewModel tests.
 
 **Acceptance:** Journal entries persist locally, can be edited/deleted, and remain private in normal app diagnostics.
 
 ### M5 — Home dashboard integration
 
-- [ ] Read worship summary from repositories.
+- [x] Read worship summary from repositories.
 - [ ] Read continue-learning state from repositories.
 - [ ] Show only verified daily inspiration or a neutral fallback.
 - [ ] Link dashboard cards to relevant screens.
-- [ ] Add empty states for a new user with no records.
+- [x] Add empty states for a new user with no records.
 
 **Acceptance:** Dashboard reflects actual local records and works offline; no demo values appear as real statistics.
 
